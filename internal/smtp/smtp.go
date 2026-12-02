@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"io"
 	"mime"
 	"mime/multipart"
 	"mime/quotedprintable"
@@ -46,6 +47,16 @@ type Attachment struct {
 	Data []byte
 }
 
+// InlinePart is an image the HTML body shows through a cid: URL, such as a
+// signature logo. It travels in a multipart/related part next to the HTML, so
+// clients show it without loading anything remote.
+type InlinePart struct {
+	ContentID   string // without angle brackets; the HTML refers to "cid:"+ContentID
+	Name        string
+	ContentType string
+	Data        []byte
+}
+
 type OutgoingMessage struct {
 	From        string
 	To          []string
@@ -57,6 +68,8 @@ type OutgoingMessage struct {
 	InReplyTo   string
 	References  string
 	Attachments []Attachment
+	// Inline images referenced from HTMLBody; ignored without an HTML body.
+	Inline []InlinePart `json:"inline,omitempty"`
 	// Date and MessageID are stamped once, before the message is transmitted,
 	// so that a copy appended to the Sent folder is byte-identical to what was
 	// delivered. Generating them inside buildRaw would differ per call.
@@ -413,7 +426,7 @@ func BuildEntity(msg OutgoingMessage) []byte {
 		hdr.WriteString("\r\n")
 		buf.WriteString(hdr.String())
 		addTextPart(mw, msg.Body)
-		addHTMLPart(mw, msg.HTMLBody)
+		addHTMLSection(mw, msg)
 		mw.Close()
 		return buf.Bytes()
 	}
@@ -436,7 +449,7 @@ func BuildEntity(msg OutgoingMessage) []byte {
 		altWriter = multipart.NewWriter(altPart)
 		_ = altWriter.SetBoundary(boundary)
 		addTextPart(altWriter, msg.Body)
-		addHTMLPart(altWriter, msg.HTMLBody)
+		addHTMLSection(altWriter, msg)
 		altWriter.Close()
 	} else {
 		addTextPart(mw, msg.Body)
@@ -450,18 +463,52 @@ func BuildEntity(msg OutgoingMessage) []byte {
 			"Content-Transfer-Encoding": {"base64"},
 		}
 		w, _ := mw.CreatePart(attHdr)
-		encoded := base64.StdEncoding.EncodeToString(att.Data)
-		for i := 0; i < len(encoded); i += 76 {
-			end := i + 76
-			if end > len(encoded) {
-				end = len(encoded)
-			}
-			_, _ = w.Write([]byte(encoded[i:end] + "\r\n"))
-		}
+		writeBase64(w, att.Data)
 	}
 
 	mw.Close()
 	return buf.Bytes()
+}
+
+// writeBase64 writes data base64-encoded in 76-column CRLF lines.
+func writeBase64(w io.Writer, data []byte) {
+	encoded := base64.StdEncoding.EncodeToString(data)
+	for i := 0; i < len(encoded); i += 76 {
+		end := i + 76
+		if end > len(encoded) {
+			end = len(encoded)
+		}
+		_, _ = w.Write([]byte(encoded[i:end] + "\r\n"))
+	}
+}
+
+// addHTMLSection writes the HTML body, wrapped with its inline images in a
+// multipart/related part when it has any.
+func addHTMLSection(mw *multipart.Writer, msg OutgoingMessage) {
+	if len(msg.Inline) == 0 {
+		addHTMLPart(mw, msg.HTMLBody)
+		return
+	}
+	boundary := fmt.Sprintf("tm-%x", sha256.Sum256([]byte(msg.MessageID+"related")))
+	relPart, _ := mw.CreatePart(textproto.MIMEHeader{"Content-Type": {"multipart/related; type=\"text/html\"; boundary=\"" + boundary + "\""}})
+	rw := multipart.NewWriter(relPart)
+	_ = rw.SetBoundary(boundary)
+	addHTMLPart(rw, msg.HTMLBody)
+	for _, p := range msg.Inline {
+		ct := p.ContentType
+		if ct == "" {
+			ct = "application/octet-stream"
+		}
+		hdr := textproto.MIMEHeader{
+			"Content-Type":              {mime.FormatMediaType(ct, map[string]string{"name": p.Name})},
+			"Content-Disposition":       {mime.FormatMediaType("inline", map[string]string{"filename": p.Name})},
+			"Content-Id":                {"<" + p.ContentID + ">"},
+			"Content-Transfer-Encoding": {"base64"},
+		}
+		w, _ := rw.CreatePart(hdr)
+		writeBase64(w, p.Data)
+	}
+	rw.Close()
 }
 
 func addTextPart(mw *multipart.Writer, body string) {

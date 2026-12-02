@@ -2,6 +2,7 @@ package mailapp
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -11,7 +12,9 @@ import (
 	"unicode/utf8"
 
 	"github.com/allisonhere/tidemail/internal/config"
+	"github.com/allisonhere/tidemail/internal/smtp"
 	"golang.org/x/net/html"
+	"golang.org/x/net/html/atom"
 )
 
 // MaxSignatureHTMLBytes bounds a signature file; a signature is not a page.
@@ -51,7 +54,11 @@ func ExpandHome(path string) string {
 
 // CheckSignatureHTMLFile reports why path cannot be used as an HTML signature.
 func CheckSignatureHTMLFile(path string) error {
-	_, err := readSignatureHTML(path)
+	src, err := readSignatureHTML(path)
+	if err != nil {
+		return err
+	}
+	_, _, err = embedSignatureImages(src, path)
 	return err
 }
 
@@ -196,12 +203,127 @@ func signatureBody(src string) (string, error) {
 }
 
 // signatureHTMLFor returns the account's HTML signature file contents, or ""
-// when none is configured. It is read at send time so edits apply at once, and
-// a file that has gone missing or no longer passes the checks is an error,
-// never a silently unsigned message.
-func signatureHTMLFor(account config.AccountConfig) (string, error) {
+// when none is configured, with the local images it shows as inline parts. It
+// is read at send time so edits apply at once, and a file that has gone
+// missing or no longer passes the checks is an error, never a silently
+// unsigned message.
+func signatureHTMLFor(account config.AccountConfig) (string, []smtp.InlinePart, error) {
 	if strings.TrimSpace(account.SignatureHTMLFile) == "" {
-		return "", nil
+		return "", nil, nil
 	}
-	return readSignatureHTML(account.SignatureHTMLFile)
+	src, err := readSignatureHTML(account.SignatureHTMLFile)
+	if err != nil {
+		return "", nil, err
+	}
+	return embedSignatureImages(src, account.SignatureHTMLFile)
+}
+
+// MaxSignatureImageBytes bounds one embedded signature image. It goes out
+// with every message, so a logo should be small.
+const MaxSignatureImageBytes = 512 * 1024
+
+var signatureImageTypes = map[string]string{
+	".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp",
+}
+
+// embedSignatureImages turns each <img> whose src is a local file (a path
+// relative to the signature file, absolute, or starting with ~/) into a cid:
+// reference and returns the image as an inline part, so recipients see it
+// without loading remote content. Remote, cid: and data: sources are left
+// alone. Source without local images is returned unchanged.
+func embedSignatureImages(src, sigPath string) (string, []smtp.InlinePart, error) {
+	sigPath = ExpandHome(strings.TrimSpace(sigPath))
+	refuse := func(reason string) (string, []smtp.InlinePart, error) {
+		return "", nil, &SignatureHTMLError{Path: sigPath, Reason: reason}
+	}
+	if !strings.Contains(strings.ToLower(src), "<img") {
+		return src, nil, nil
+	}
+	ctx := &html.Node{Type: html.ElementNode, Data: "body", DataAtom: atom.Body}
+	nodes, err := html.ParseFragment(strings.NewReader(src), ctx)
+	if err != nil {
+		return refuse("cannot read HTML: " + err.Error())
+	}
+	var parts []smtp.InlinePart
+	byPath := map[string]string{}
+	var walkErr error
+	var walk func(*html.Node)
+	walk = func(n *html.Node) {
+		if walkErr != nil {
+			return
+		}
+		if n.Type == html.ElementNode && n.Data == "img" {
+			for i, a := range n.Attr {
+				if strings.ToLower(a.Key) != "src" || !localImageSrc(a.Val) {
+					continue
+				}
+				p := ExpandHome(strings.TrimSpace(a.Val))
+				if !filepath.IsAbs(p) {
+					p = filepath.Join(filepath.Dir(sigPath), p)
+				}
+				if cid, ok := byPath[p]; ok {
+					n.Attr[i].Val = "cid:" + cid
+					continue
+				}
+				ct, ok := signatureImageTypes[strings.ToLower(filepath.Ext(p))]
+				if !ok {
+					walkErr = &SignatureHTMLError{Path: sigPath, Reason: "image " + filepath.Base(p) + " is not PNG, JPEG, GIF or WebP"}
+					return
+				}
+				info, err := os.Stat(p)
+				switch {
+				case err != nil:
+					walkErr = &SignatureHTMLError{Path: sigPath, Reason: "image " + filepath.Base(p) + " not found"}
+					return
+				case !info.Mode().IsRegular():
+					walkErr = &SignatureHTMLError{Path: sigPath, Reason: "image " + filepath.Base(p) + " is not a file"}
+					return
+				case info.Size() > MaxSignatureImageBytes:
+					walkErr = &SignatureHTMLError{Path: sigPath, Reason: fmt.Sprintf("image %s too large (%d KB max)", filepath.Base(p), MaxSignatureImageBytes/1024)}
+					return
+				}
+				data, err := os.ReadFile(p)
+				if err != nil {
+					walkErr = &SignatureHTMLError{Path: sigPath, Reason: "cannot read image " + filepath.Base(p)}
+					return
+				}
+				sum := sha256.Sum256(data)
+				cid := fmt.Sprintf("sig-%x@tidemail", sum[:8])
+				byPath[p] = cid
+				parts = append(parts, smtp.InlinePart{ContentID: cid, Name: filepath.Base(p), ContentType: ct, Data: data})
+				n.Attr[i].Val = "cid:" + cid
+			}
+		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			walk(c)
+		}
+	}
+	for _, n := range nodes {
+		walk(n)
+	}
+	if walkErr != nil {
+		return "", nil, walkErr
+	}
+	if len(parts) == 0 {
+		return src, nil, nil
+	}
+	var out bytes.Buffer
+	for _, n := range nodes {
+		if err := html.Render(&out, n); err != nil {
+			return refuse("cannot write HTML: " + err.Error())
+		}
+	}
+	return strings.TrimSpace(out.String()), parts, nil
+}
+
+// localImageSrc reports a src that names a file rather than a URL.
+func localImageSrc(v string) bool {
+	v = strings.TrimSpace(v)
+	if v == "" || strings.HasPrefix(v, "//") {
+		return false
+	}
+	if i := strings.IndexAny(v, ":/\\"); i > 0 && v[i] == ':' {
+		return false // has a scheme: http:, https:, cid:, data:, ...
+	}
+	return true
 }

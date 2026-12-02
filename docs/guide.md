@@ -1209,9 +1209,14 @@ config file chosen by mistake, for instance) and any HTML with `<script>`,
 `javascript:` links. The browser shows the reason and stays open; saving the
 account checks again. The file is read and checked again when you send, so edits
 apply immediately. If it has been moved, deleted, or no longer passes, the send
-is refused with a message rather than going out unsigned. Images must use absolute `https://` URLs;
-local paths and many embedded images do not display for recipients. PGP-encrypted
-messages are unaffected.
+is refused with a message rather than going out unsigned. An `<img>` whose `src`
+is a local file (a path relative to the signature file, such as `logo.png`, an
+absolute path, or `~/…`) is embedded in the message as an inline image
+(`multipart/related`, referenced by `cid:`), so recipients see it without loading
+remote content. Use PNG, JPEG, GIF or WebP under 512 KB; keep a logo small, since it
+goes out with every message. A missing or unsupported image refuses the send like
+a missing signature file. `https://` images are left as remote links; `data:`
+images are not shown by many clients. Images are only sent when the signature is.
 
 `auth_method` is set for you: it becomes `"oauth2"` once you complete a `Ctrl+O`
 sign-in for a Gmail/Outlook account, otherwise `"password"`. The refresh token

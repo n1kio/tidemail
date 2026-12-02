@@ -8,6 +8,10 @@ All notable changes to TideMail are documented in this file.
 
 ### Added
 
+- HTML signatures can embed local images: an `<img>` whose `src` is a file
+  (relative to the signature file, absolute, or `~/…`) is sent as an inline
+  `cid:` image in a `multipart/related` part, so a logo shows without the
+  recipient loading remote images. PNG, JPEG, GIF or WebP, up to 512 KB.
 - Omarchy Mono, a family of three gray-only themes: `omarchy-noir` (near-black),
   `omarchy-graphite` (softer dark) and `omarchy-paper` (light). Selected rows are
   one inverse bar; alerts are tonal pills with `✓` `!` `✗` glyphs instead of

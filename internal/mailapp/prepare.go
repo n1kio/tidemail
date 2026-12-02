@@ -84,7 +84,7 @@ func Prepare(account config.AccountConfig, draft db.Draft, signature bool) (smtp
 	msg.InReplyTo = draft.InReplyTo
 	msg.References = draft.References
 	if signature {
-		sigHTML, err := signatureHTMLFor(account)
+		sigHTML, inline, err := signatureHTMLFor(account)
 		if err != nil {
 			return msg, err
 		}
@@ -95,6 +95,9 @@ func Prepare(account config.AccountConfig, draft db.Draft, signature bool) (smtp
 			}
 		}
 		msg.HTMLBody += sigHTML
+		if sigHTML != "" {
+			msg.Inline = append(msg.Inline, inline...)
+		}
 	}
 	for _, a := range draft.Attachments {
 		if strings.ContainsAny(a.Filename, "\r\n") {

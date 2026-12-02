@@ -647,7 +647,9 @@ For a formatted signature, set **HTML Signature** in the account form (or
 `signature_html_file = "~/signature.html"`) to an `.html` file. Its contents are
 the signature in the HTML part of your mail; the text signature above stays as
 the plain-text part. Press `Alt+F` on that row to browse for the file. Only
-HTML files without scripts, frames or forms are accepted.
+HTML files without scripts, frames or forms are accepted. Images with a local
+`src` (e.g. `logo.png` next to the signature file) are embedded inline, so
+recipients see them without loading remote images.
 
 The order of the `[[account]]` blocks is the order accounts appear everywhere:
 the sidebar, the account list, and the `Ctrl+U` sender picker in compose; each
