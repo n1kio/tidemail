@@ -65,7 +65,9 @@ func TestWizardDefaultsToDraftAndRequiresExplicitSend(t *testing.T) {
 	saves, sends := 0, 0
 	ops := operations{save: func(_ config.AccountConfig, d db.Draft) (int64, error) {
 		saves++
-		if d.BodyText != "Hello" {
+		// The account has a signature, so the saved draft carries the marker
+		// the composer signs at send time.
+		if d.BodyText != "Hello\n\n⁂\n" {
 			t.Fatal(d)
 		}
 		return 7, nil

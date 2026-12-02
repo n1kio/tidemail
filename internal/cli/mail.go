@@ -310,7 +310,7 @@ func runComposeCLI(draftOnly bool, args []string, in io.Reader, out, errOut io.W
 	}
 	defer database.Close()
 	if draftOnly || !yes {
-		id, e := mailapp.SaveDraft(database, a, d)
+		id, e := mailapp.SaveDraft(database, a, mailapp.WithSignatureMarker(a, d, signature && !noSignature))
 		if e != nil {
 			return fail(1, "draft_error", "cannot save draft")
 		}

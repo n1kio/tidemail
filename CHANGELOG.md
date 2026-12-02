@@ -65,6 +65,11 @@ All notable changes to TideMail are documented in this file.
 
 ### Fixed
 
+- Drafts saved from the CLI (`draft create`, `send` without `--yes`, or the CLI
+  wizard) now keep the signature: they end with the `⁂` marker when the
+  signature is included (the default), so sending them from the inbox composer
+  signs them. Before, `--signature` was accepted but the draft went out
+  unsigned. `--no-signature` saves a draft without the marker.
 - A saved theme that cannot be found (for example a custom theme whose file was
   removed) is no longer replaced by the default when you save other settings.
 - Terminal default colors are written only when they are plain `#rrggbb` values.

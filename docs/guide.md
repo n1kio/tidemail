@@ -1177,8 +1177,11 @@ The symbol is reserved in the interactive body: embedded, duplicated, quoted, or
 code-block markers stop sending with an error rather than being removed silently.
 A `⁂` inside the original message is shown as `⁎` in the quoted text of replies and
 forwards, so it is never mistaken for a marker. Saved templates never include the marker; one inserted into a message that already has it is dropped. Drafts preserve the body as edited; reopening never adds a marker. A draft without
-a marker, including an older draft or a draft created through the CLI, sends
-without an automatically added signature from the inbox composer.
+a marker, such as an older draft, sends without an automatically added signature
+from the inbox composer. Drafts saved through the CLI (`draft create`, `send`
+without `--yes`, or the CLI wizard) get a marker at the end of the body when the
+signature is included (the default) and the account has one, so they are signed
+when sent from the inbox; pass `--no-signature` to save a draft without one.
 
 Headless `send` and the separate CLI wizard retain their existing signature flags
 and choices; they do not interpret `⁂` as a marker. Queued messages already contain

@@ -19,6 +19,26 @@ import (
 // continue to use Prepare's explicit signature option instead.
 const SignatureMarker = "⁂"
 
+// WithSignatureMarker returns the draft with a signature marker line appended
+// when signature is wanted, the account has a signature, and the body has no
+// marker yet. Drafts saved outside the composer (the CLI and its wizard) need
+// it: the composer only signs a body that carries the marker, so a draft saved
+// without one would later go out unsigned.
+func WithSignatureMarker(account config.AccountConfig, draft db.Draft, signature bool) db.Draft {
+	if !signature || strings.Contains(draft.BodyText, SignatureMarker) {
+		return draft
+	}
+	if strings.TrimSpace(account.Signature) == "" && strings.TrimSpace(account.SignatureHTMLFile) == "" {
+		return draft
+	}
+	body := strings.TrimRight(draft.BodyText, "\r\n")
+	if body != "" {
+		body += "\n\n"
+	}
+	draft.BodyText = body + SignatureMarker + "\n"
+	return draft
+}
+
 // PrepareCompose resolves the editable marker once, before queueing or PGP
 // protection. A body without a marker is intentionally unsigned, including old
 // drafts. The draft itself is never modified, so undo/edit restores the marker.

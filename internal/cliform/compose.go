@@ -315,7 +315,8 @@ func (m *composeModel) save() tea.Cmd {
 		return nil
 	}
 	m.step = stepLoading
-	a, d, save := m.account, m.draft, m.ops.save
+	a, save := m.account, m.ops.save
+	d := mailapp.WithSignatureMarker(a, m.draft, m.opts.Signature)
 	return func() tea.Msg { id, err := save(a, d); return savedDraft{id, err} }
 }
 func (m composeModel) send() (composeModel, tea.Cmd) {

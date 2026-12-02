@@ -267,3 +267,35 @@ func TestComposePathsShareMarkdownExtensions(t *testing.T) {
 		})
 	}
 }
+
+func TestWithSignatureMarker(t *testing.T) {
+	signed := config.AccountConfig{Signature: "Alice"}
+	htmlOnly := config.AccountConfig{SignatureHTMLFile: "~/sig.html"}
+	for _, tc := range []struct {
+		name    string
+		account config.AccountConfig
+		body    string
+		sign    bool
+		want    string
+	}{
+		{"appended", signed, "Hi\n\nLG\n", true, "Hi\n\nLG\n\n⁂\n"},
+		{"html signature only", htmlOnly, "Hi", true, "Hi\n\n⁂\n"},
+		{"empty body", signed, "", true, "⁂\n"},
+		{"no signature wanted", signed, "Hi", false, "Hi"},
+		{"account has none", config.AccountConfig{}, "Hi", true, "Hi"},
+		{"already placed", signed, "Hi\n\n⁂\n\n> quote", true, "Hi\n\n⁂\n\n> quote"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := WithSignatureMarker(tc.account, db.Draft{BodyText: tc.body}, tc.sign).BodyText
+			if got != tc.want {
+				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+	// A marked draft then signs when sent from the composer.
+	d := WithSignatureMarker(config.AccountConfig{User: "a@example.com", Signature: "Alice"}, db.Draft{To: "r@example.com", BodyText: "Hi"}, true)
+	msg, err := PrepareCompose(config.AccountConfig{User: "a@example.com", Signature: "Alice"}, d)
+	if err != nil || !strings.Contains(msg.Body, "-- \nAlice") {
+		t.Fatalf("body %q err %v", msg.Body, err)
+	}
+}
